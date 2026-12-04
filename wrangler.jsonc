@@ -1,0 +1,13 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "kio-api",
+  "main": "main.py",
+  "compatibility_date": "2026-12-05",
+  "compatibility_flags": ["python_workers"],
+  "observability": {
+    "enabled": true
+  },
+  "secrets": {
+    "required": ["KIO_API_KEY", "KIO_ACCESS_KEY"]
+  }
+}
