@@ -1,29 +1,45 @@
 # KIO API
 
-KIO is an independent Persian-capable AI API. It is not connected to KING AI or any other app.
+KIO is an independent general-purpose conversational AI API. It is separate from KING AI.
+
+## Version 1 scope
+
+KIO answers questions and holds conversations across general knowledge, science, education, language, reasoning, everyday topics, and technical explanations.
+
+For now, KIO does not generate or debug code, build apps/websites, or create software/UI designs. It can explain technical concepts in plain language.
 
 ## Deploy on Render
 
 1. Open https://render.com and sign in with GitHub.
 2. Choose **New +** → **Blueprint**.
-3. Select the `behdadbhdad7-cmd/KIO-API` repository and deploy.
-4. In the service environment settings, add the two secret values:
-   - `KIO_API_KEY`: your own OpenRouter API key.
-   - `KIO_ACCESS_KEY`: a long, random private password that you create.
-5. Save the environment changes and wait for the service to become live.
+3. Select `behdadbhdad7-cmd/KIO-API` and deploy.
+4. In the service environment settings, add:
+   - `KIO_API_KEY`: your private OpenRouter API key.
+   - `KIO_ACCESS_KEY`: a long private password you create.
+5. Save changes and wait for the service to become live.
 
-Never put either key in this repository or send it in chat. Keep both values private.
+Never put either key in this repository or send it in chat.
 
 ## Endpoints
 
-- `GET /` — service identity and status.
-- `GET /health` — configuration health (does not reveal secret values).
-- `POST /v1/chat/completions` — OpenAI-compatible chat endpoint.
+- `GET /` — KIO identity and status.
+- `GET /health` — service/configuration health (does not reveal secret values).
+- `POST /api/chat` — simple one-message conversation endpoint.
+- `POST /v1/chat/completions` — OpenAI-compatible chat endpoint; send the full message history to continue a conversation.
 
-Send requests to the chat endpoint with:
+All chat requests require:
 `Authorization: Bearer YOUR_KIO_ACCESS_KEY`
 
-Example request body:
+### Simple chat example
+
+```json
+{
+  "message": "سلام، خودت را معرفی کن",
+  "conversation_id": "optional-client-conversation-id"
+}
+```
+
+### OpenAI-compatible example
 
 ```json
 {
@@ -39,8 +55,8 @@ Render blueprint defaults:
 - `KIO_BASE_URL=https://openrouter.ai/api/v1`
 - `KIO_MODEL=openrouter/free`
 
-The free model availability and quality depend on the upstream provider. The Render free service may sleep when idle, so its first request after inactivity can take longer.
+The model is selected by the server, not by API callers. Free model availability and quality depend on the upstream provider. A Render free service may sleep when idle, so the first request after inactivity can take longer.
 
 ## Security
 
-The upstream provider key and KIO access key must be configured as private Render environment variables. Do not commit secrets to GitHub.
+Keep `KIO_API_KEY` and `KIO_ACCESS_KEY` private in Render environment variables. Never commit secrets to GitHub.
