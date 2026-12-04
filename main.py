@@ -6,12 +6,25 @@ import httpx
 from fastapi import FastAPI, Header, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field, field_validator
+from workers import asgi, env as worker_env
 
 APP_NAME = "KIO AI"
-BASE_URL = os.getenv("KIO_BASE_URL", "https://openrouter.ai/api/v1").rstrip("/")
-MODEL = os.getenv("KIO_MODEL", "openrouter/free")
-PROVIDER_KEY = os.getenv("KIO_API_KEY", "")
-ACCESS_KEY = os.getenv("KIO_ACCESS_KEY", "")
+
+
+def setting(name: str, default: str = "") -> str:
+    """Read Cloudflare bindings first, with environment fallback for local hosting."""
+    value = getattr(worker_env, name, None)
+    if value is None or value == "":
+        value = os.getenv(name, default)
+    return str(value)
+
+
+def provider_base_url() -> str:
+    return setting("KIO_BASE_URL", "https://openrouter.ai/api/v1").rstrip("/")
+
+
+def provider_model() -> str:
+    return setting("KIO_MODEL", "openrouter/free")
 
 SYSTEM_PROMPT = """
 You are KIO, an independent, general-purpose AI assistant.
@@ -81,45 +94,49 @@ async def home():
 async def health():
     return {
         "status": "ok",
-        "provider_configured": bool(PROVIDER_KEY),
-        "access_key_configured": bool(ACCESS_KEY),
-        "model": MODEL,
+        "provider_configured": bool(setting("KIO_API_KEY")),
+        "access_key_configured": bool(setting("KIO_ACCESS_KEY")),
+        "model": provider_model(),
         "version": app.version,
     }
 
 
 def check_access(authorization: str | None) -> None:
-    if not ACCESS_KEY:
+    access_key = setting("KIO_ACCESS_KEY")
+    if not access_key:
         raise HTTPException(status_code=503, detail="KIO access key is not configured")
     supplied = ""
     if authorization and authorization.lower().startswith("bearer "):
         supplied = authorization[7:].strip()
-    if not supplied or not secrets.compare_digest(supplied, ACCESS_KEY):
+    if not supplied or not secrets.compare_digest(supplied, access_key):
         raise HTTPException(status_code=401, detail="Invalid KIO access key")
 
 
 async def ask_provider(messages: list[dict[str, Any]], temperature: float, max_tokens: int):
-    if not PROVIDER_KEY:
+    provider_key = setting("KIO_API_KEY")
+    model = provider_model()
+    base_url = provider_base_url()
+    if not provider_key:
         raise HTTPException(status_code=503, detail="KIO provider key is not configured")
 
     # The server-owned system prompt is always first; callers cannot replace it.
     safe_messages = [{"role": "system", "content": SYSTEM_PROMPT}, *messages]
     payload = {
-        "model": MODEL,
+        "model": model,
         "messages": safe_messages,
         "temperature": temperature,
         "max_tokens": max_tokens,
         "stream": False,
     }
     headers = {
-        "Authorization": f"Bearer {PROVIDER_KEY}",
+        "Authorization": f"Bearer {provider_key}",
         "Content-Type": "application/json",
         "HTTP-Referer": "https://github.com/behdadbhdad7-cmd/KIO-API",
         "X-Title": "KIO AI",
     }
     try:
         async with httpx.AsyncClient(timeout=90.0) as client:
-            response = await client.post(f"{BASE_URL}/chat/completions", json=payload, headers=headers)
+            response = await client.post(f"{base_url}/chat/completions", json=payload, headers=headers)
         if response.status_code >= 400:
             raise HTTPException(status_code=502, detail=f"AI provider returned HTTP {response.status_code}")
         data = response.json()
@@ -151,5 +168,9 @@ async def simple_chat(body: SimpleChatRequest, authorization: str | None = Heade
         "name": APP_NAME,
         "conversation_id": body.conversation_id,
         "reply": answer,
-        "model": result.get("model", MODEL),
+        "model": result.get("model", provider_model()),
     }
+
+
+# Cloudflare Workers ASGI entrypoint (the same FastAPI app also works on Render).
+Default = asgi.entrypoint(app)
