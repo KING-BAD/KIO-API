@@ -1,0 +1,15 @@
+[project]
+name = "kio-api"
+version = "1.1.0"
+description = "KIO AI API running on Cloudflare Workers"
+requires-python = ">=3.13"
+dependencies = [
+    "fastapi",
+    "httpx",
+]
+
+[dependency-groups]
+dev = [
+    "workers-py",
+    "workers-runtime-sdk",
+]
