@@ -6,14 +6,18 @@ import httpx
 from fastapi import FastAPI, Header, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field, field_validator
-from workers import asgi, env as worker_env
+try:
+    from workers import asgi, env as worker_env
+except ImportError:  # Standard Python hosting (for example, SnapDeploy)
+    asgi = None
+    worker_env = None
 
 APP_NAME = "KIO AI"
 
 
 def setting(name: str, default: str = "") -> str:
     """Read Cloudflare bindings first, with environment fallback for local hosting."""
-    value = getattr(worker_env, name, None)
+    value = getattr(worker_env, name, None) if worker_env is not None else None
     if value is None or value == "":
         value = os.getenv(name, default)
     return str(value)
@@ -172,5 +176,7 @@ async def simple_chat(body: SimpleChatRequest, authorization: str | None = Heade
     }
 
 
-# Cloudflare Workers ASGI entrypoint (the same FastAPI app also works on Render).
-Default = asgi.entrypoint(app)
+# Keep the Cloudflare Workers entrypoint when running on Cloudflare.
+# Standard Python hosts run this FastAPI app with: uvicorn main:app
+if asgi is not None:
+    Default = asgi.entrypoint(app)
