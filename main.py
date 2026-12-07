@@ -3,9 +3,11 @@ import secrets
 from typing import Any
 
 import httpx
-from fastapi import FastAPI, Header, HTTPException
+from fastapi import Depends, FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel, Field, field_validator
+
 try:
     from workers import asgi, env as worker_env
 except ImportError:  # Standard Python hosting (for example, SnapDeploy)
@@ -20,7 +22,7 @@ def setting(name: str, default: str = "") -> str:
     value = getattr(worker_env, name, None) if worker_env is not None else None
     if value is None or value == "":
         value = os.getenv(name, default)
-    return str(value)
+    return str(value).strip()
 
 
 def provider_base_url() -> str:
@@ -29,6 +31,7 @@ def provider_base_url() -> str:
 
 def provider_model() -> str:
     return setting("KIO_MODEL", "openrouter/free")
+
 
 SYSTEM_PROMPT = """
 You are KIO, an independent, general-purpose AI assistant.
@@ -63,6 +66,12 @@ app.add_middleware(
     allow_credentials=False,
     allow_methods=["GET", "POST", "OPTIONS"],
     allow_headers=["Authorization", "Content-Type"],
+)
+
+# Swagger's Authorize button: enter the KIO access key only.
+bearer_scheme = HTTPBearer(
+    auto_error=False,
+    description="KIO access key. Enter the key only; Swagger adds Bearer automatically.",
 )
 
 
@@ -105,15 +114,25 @@ async def health():
     }
 
 
-def check_access(authorization: str | None) -> None:
+def check_access(credentials: HTTPAuthorizationCredentials | None) -> None:
     access_key = setting("KIO_ACCESS_KEY")
     if not access_key:
         raise HTTPException(status_code=503, detail="KIO access key is not configured")
-    supplied = ""
-    if authorization and authorization.lower().startswith("bearer "):
-        supplied = authorization[7:].strip()
-    if not supplied or not secrets.compare_digest(supplied, access_key):
-        raise HTTPException(status_code=401, detail="Invalid KIO access key")
+    if credentials is None or credentials.scheme.lower() != "bearer":
+        raise HTTPException(
+            status_code=401,
+            detail="Missing Authorization header. Use the Swagger Authorize button.",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+    supplied = credentials.credentials.strip()
+    if not supplied or not secrets.compare_digest(
+        supplied.encode("utf-8"), access_key.encode("utf-8")
+    ):
+        raise HTTPException(
+            status_code=401,
+            detail="Invalid KIO access key",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
 
 
 async def ask_provider(messages: list[dict[str, Any]], temperature: float, max_tokens: int):
@@ -124,10 +143,13 @@ async def ask_provider(messages: list[dict[str, Any]], temperature: float, max_t
         raise HTTPException(status_code=503, detail="KIO provider key is not configured")
 
     # The server-owned system prompt is always first; callers cannot replace it.
-    safe_messages = [{"role": "system", "content": SYSTEM_PROMPT}, *messages]
+    safe_messages = [
+        {"role": item["role"], "content": item["content"]}
+        for item in messages
+    ]
     payload = {
         "model": model,
-        "messages": safe_messages,
+        "messages": [{"role": "system", "content": SYSTEM_PROMPT}, *safe_messages],
         "temperature": temperature,
         "max_tokens": max_tokens,
         "stream": False,
@@ -156,16 +178,22 @@ async def ask_provider(messages: list[dict[str, Any]], temperature: float, max_t
 
 
 @app.post("/v1/chat/completions")
-async def chat_completions(body: ChatRequest, authorization: str | None = Header(default=None)):
-    check_access(authorization)
+async def chat_completions(
+    body: ChatRequest,
+    credentials: HTTPAuthorizationCredentials | None = Depends(bearer_scheme),
+):
+    check_access(credentials)
     if body.stream:
         raise HTTPException(status_code=400, detail="Streaming is not supported yet")
     return await ask_provider(body.messages, body.temperature, body.max_tokens)
 
 
 @app.post("/api/chat")
-async def simple_chat(body: SimpleChatRequest, authorization: str | None = Header(default=None)):
-    check_access(authorization)
+async def simple_chat(
+    body: SimpleChatRequest,
+    credentials: HTTPAuthorizationCredentials | None = Depends(bearer_scheme),
+):
+    check_access(credentials)
     result = await ask_provider([{"role": "user", "content": body.message}], 0.7, 1400)
     answer = result["choices"][0]["message"].get("content", "")
     return {
