@@ -1,12 +1,13 @@
+import json
 import os
 import secrets
 from typing import Any
 
 import httpx
-from fastapi import Depends, FastAPI, HTTPException
+from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, ValidationError, field_validator
 
 try:
     from workers import asgi, env as worker_env
@@ -188,12 +189,41 @@ async def chat_completions(
     return await ask_provider(body.messages, body.temperature, body.max_tokens)
 
 
-@app.post("/api/chat")
+async def read_simple_body(request: Request) -> SimpleChatRequest:
+    """Parse a normal JSON object or a double-encoded JSON string."""
+    raw = await request.body()
+    if not raw.strip():
+        raise HTTPException(status_code=400, detail="Request body is empty. Send a JSON object like {\"message\": \"...\"}")
+    try:
+        data: Any = json.loads(raw.decode("utf-8-sig"))
+        for _ in range(2):
+            if isinstance(data, str):
+                data = json.loads(data)
+    except (UnicodeDecodeError, ValueError):
+        raise HTTPException(status_code=400, detail="Request body is not valid JSON")
+    if not isinstance(data, dict):
+        raise HTTPException(status_code=422, detail="Request body must be a JSON object")
+    try:
+        return SimpleChatRequest.model_validate(data)
+    except ValidationError as exc:
+        raise HTTPException(status_code=422, detail=json.loads(exc.json(include_url=False)))
+
+
+@app.post(
+    "/api/chat",
+    openapi_extra={
+        "requestBody": {
+            "required": True,
+            "content": {"application/json": {"schema": SimpleChatRequest.model_json_schema()}},
+        }
+    },
+)
 async def simple_chat(
-    body: SimpleChatRequest,
+    request: Request,
     credentials: HTTPAuthorizationCredentials | None = Depends(bearer_scheme),
 ):
     check_access(credentials)
+    body = await read_simple_body(request)
     result = await ask_provider([{"role": "user", "content": body.message}], 0.7, 1400)
     answer = result["choices"][0]["message"].get("content", "")
     return {
