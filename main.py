@@ -72,8 +72,8 @@ class ChatRequest(BaseModel):
     @classmethod
     def validate_messages(cls, messages):
         for item in messages:
-            if not isinstance(item, dict) or item.get("role") not in {"user", "assistant"}:
-                raise ValueError("Each message must have role 'user' or 'assistant'")
+            if not isinstance(item, dict) or item.get("role") not in {"system", "user", "assistant"}:
+                raise ValueError("Each message must have role 'system', 'user' or 'assistant'")
             if not isinstance(item.get("content"), (str, list)):
                 raise ValueError("Message content must be text or a content array")
         return messages
@@ -119,7 +119,8 @@ async def ask_provider(messages: list[dict[str, Any]], temperature: float, max_t
     if not provider_key:
         raise HTTPException(status_code=503, detail="KIO provider key is not configured")
 
-    # The server-owned system prompt is always first; callers cannot replace it.
+    # Keep KIO's server-owned instructions first, while accepting compatible
+    # client system messages (for example, KING AI's assistant instructions).
     safe_messages = [{"role": "system", "content": SYSTEM_PROMPT}, *messages]
     payload = {
         "model": model,
