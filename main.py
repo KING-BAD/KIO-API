@@ -79,15 +79,15 @@ bearer_scheme = HTTPBearer(
 class ChatRequest(BaseModel):
     messages: list[dict[str, Any]] = Field(min_length=1, max_length=80)
     temperature: float = Field(default=0.7, ge=0, le=2)
-    max_tokens: int = Field(default=1400, ge=1, le=4000)
+    max_tokens: int = Field(default=1400, ge=1, le=8192)
     stream: bool = False
 
     @field_validator("messages")
     @classmethod
     def validate_messages(cls, messages):
         for item in messages:
-            if not isinstance(item, dict) or item.get("role") not in {"user", "assistant"}:
-                raise ValueError("Each message must have role 'user' or 'assistant'")
+            if not isinstance(item, dict) or item.get("role") not in {"system", "user", "assistant"}:
+                raise ValueError("Each message must have role 'system', 'user' or 'assistant'")
             if not isinstance(item.get("content"), (str, list)):
                 raise ValueError("Message content must be text or a content array")
         return messages
